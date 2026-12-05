@@ -2,53 +2,91 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101722">
   <title>Word Bomb</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <h1>Word Bomb</h1>
+  <main class="shell">
+    <header class="brand">
+      <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Multiplayer word game</p>
+      <h1><svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M39 18c1-10 12-4 12-12" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="m46 3 3 3m7 1 4-1m-7 6 2 4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="m32 17 11 5-4 8-11-5z" fill="currentColor"/><circle cx="28" cy="41" r="20" fill="currentColor"/><path d="M16 39a12 12 0 0 1 9-10" fill="none" stroke="#101722" stroke-width="3" stroke-linecap="round"/></svg>Word<span>Bomb</span></h1>
+    </header>
 
-  <section id="lobby">
-    <h2>Join a game</h2>
-    <label>Your name <input id="name-input" type="text"></label>
-    <label>Game ID (leave blank to create a new game)
-      <input id="game-id-input" type="text">
-    </label>
-    <button id="join-btn">Join</button>
-    <p id="lobby-error" class="error"></p>
-  </section>
+    <section id="lobby" class="lobby-grid" aria-label="Join lobby">
+      <div class="panel join-panel">
+        <h2>Join lobby</h2>
+        <p class="muted">Enter your name to create or join a room.</p>
+        <form id="join-form">
+          <label for="name-input">Your name</label>
+          <input id="name-input" name="name" type="text" autocomplete="nickname" placeholder="Enter your name" required>
+          <label for="game-id-input">Room ID <span class="optional">optional</span></label>
+          <input id="game-id-input" name="room" type="text" inputmode="numeric" pattern="[1-9][0-9]*" title="Enter a positive room number" placeholder="Leave blank to create a room" aria-describedby="room-help">
+          <p id="room-help" class="field-help">Share the room ID with other players.</p>
+          <button id="join-btn" class="primary wide" type="submit">Create room <span aria-hidden="true">↗</span></button>
+          <p id="lobby-error" class="error" role="status"></p>
+        </form>
+        <p class="join-footnote"><span aria-hidden="true">●</span> 2+ players <span class="separator">/</span> 3 lives each <span class="separator">/</span> One winner</p>
+      </div>
 
-  <section id="game" hidden>
-    <h2>Game <span id="game-id-display"></span></h2>
-    <button id="leave-btn">Leave game</button>
-    <p>Status: <span id="status"></span></p>
-    <ul id="players"></ul>
+      <aside class="rules" aria-labelledby="rules-title">
+        <h2 id="rules-title">How to play</h2>
+        <ol class="steps">
+          <li><div><h3>Join a room</h3><p>Create a room or enter a room ID. At least two players are needed to start.</p></div></li>
+          <li><div><h3>Submit a word</h3><p>Enter an English word containing the given letters. Words cannot be reused.</p><span class="word-example">TH <span aria-hidden="true">→</span> <mark>th</mark>under</span></div></li>
+          <li><div><h3>Lives</h3><p>Start with three lives. A timeout costs one life. You can still submit while the fuse is paused. The last remaining player wins.</p></div></li>
+          <li><div><h3>Difficulty</h3><p>Difficulty increases after each remaining player submits three valid words without anyone losing a life.</p></div></li>
+        </ol>
+      </aside>
+    </section>
 
-    <button id="start-btn" hidden>Start game</button>
-
-    <div id="fuse-display" hidden>
-      <p id="fuse-label" aria-live="polite"></p>
-      <div id="fuse-line" aria-hidden="true"></div>
-    </div>
-
-    <div id="turn-info" hidden>
-      <p>Prompt: <strong id="prompt"></strong></p>
-      <form id="word-form">
-        <input id="word-input" type="text" autocomplete="off" disabled>
-        <button type="submit" disabled>Submit</button>
-      </form>
-      <p id="word-error" class="error"></p>
-    </div>
-
-    <div id="game-over" hidden>
-      <h2 id="winner-text"></h2>
-      <p><a href="/">Start a new game</a></p>
-    </div>
-
-    <h3>Log</h3>
-    <ul id="log"></ul>
-  </section>
-
+    <section id="game" hidden aria-label="Game room">
+      <div class="room-header">
+        <div><h2>Room <span id="game-id-display"></span></h2></div>
+        <div class="room-actions"><span id="status" class="status-badge" role="status">Waiting</span><button id="leave-btn" class="quiet" type="button">Leave game</button></div>
+      </div>
+      <div class="game-grid">
+        <div class="panel play-panel">
+          <div id="waiting-room" class="waiting-room" hidden>
+            <span class="waiting-symbol" aria-hidden="true">✳</span>
+            <h2>Lobby</h2>
+            <p id="waiting-message" class="muted">Share the room ID with other players.</p>
+            <button id="start-btn" class="primary" type="button" hidden>Start game <span aria-hidden="true">→</span></button>
+          </div>
+          <div id="fuse-display" hidden>
+            <p id="fuse-label" aria-live="polite"></p>
+            <div id="fuse-line" aria-hidden="true"></div>
+          </div>
+          <div id="turn-info" hidden>
+            <div class="prompt-card"><p class="eyebrow">Your letters</p><strong id="prompt"></strong><p class="muted">Include these letters anywhere in your word.</p></div>
+            <p id="turn-cue" class="turn-cue" role="status"></p>
+            <form id="word-form">
+              <label class="sr-only" for="word-input">Your word</label>
+              <input id="word-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Enter a word" aria-describedby="word-error" disabled>
+              <button class="primary" type="submit" disabled>Submit <span aria-hidden="true">↵</span></button>
+            </form>
+            <p id="word-error" class="error" role="status"></p>
+          </div>
+          <div id="game-over" class="game-over" hidden>
+            <span class="winner-symbol" aria-hidden="true">★</span>
+            <p class="eyebrow accent">Game over</p>
+            <h2 id="winner-text"></h2>
+            <a class="primary button-link" href="/">Play again <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <aside class="panel roster-panel" aria-labelledby="players-title">
+          <div class="panel-heading"><h3 id="players-title">Players</h3><span id="player-count" class="count-badge">0</span></div>
+          <ul id="players"></ul>
+        </aside>
+      </div>
+      <section class="panel activity-panel" aria-labelledby="log-title">
+        <div class="panel-heading"><h3 id="log-title">Activity</h3></div>
+        <p id="log-empty" class="muted">No activity yet.</p>
+        <ul id="log" aria-live="polite" aria-relevant="additions"></ul>
+      </section>
+    </section>
+  </main>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
