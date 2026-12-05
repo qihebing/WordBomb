@@ -108,6 +108,7 @@ def _room_state(game_id):
         state['deadline'] = room['deadline']
         state['turn_started_at'] = room['turn_started_at']
         state['prompt'] = room['prompt']
+        state['current_word'] = room['current_word']
         state['alive'] = room['alive']
         state['lives'] = room['lives']
     return state
@@ -116,6 +117,7 @@ def _room_state(game_id):
 def _start_timer(game_id):
     room = get_room(game_id)
     turn_seconds = random.randint(MIN_TURN_SECONDS, MAX_TURN_SECONDS)
+    room['current_word'] = ''
     room['turn_started_at'] = time.time()
     room['deadline'] = room['turn_started_at'] + turn_seconds
     room['timer'] = eventlet.spawn_after(turn_seconds, _handle_timeout, game_id)
@@ -216,6 +218,28 @@ def handle_start_game(data):
     emit('game_started', _room_state(game_id), room=str(game_id))
 
 
+@socketio.on('word_typing')
+def handle_word_typing(data):
+    membership = connections.get(request.sid)
+    if membership is None or membership[0] != data.get('game_id'):
+        return
+    game_id, player_name = membership
+    room = get_room(game_id)
+    if (room is None or room['status'] != 'in_progress'
+            or current_player(game_id) != player_name
+            or data.get('turn_started_at') != room['turn_started_at']):
+        return
+    word = data.get('word', '')
+    if not isinstance(word, str):
+        return
+    room['current_word'] = word[:64]
+    emit('player_typing', {
+        'player': player_name,
+        'word': room['current_word'],
+        'turn_started_at': room['turn_started_at'],
+    }, room=str(game_id))
+
+
 @socketio.on('submit_word')
 def handle_submit_word(data):
     game_id = data['game_id']
@@ -233,19 +257,41 @@ def handle_submit_word(data):
         emit('error', {'error': 'not your turn'})
         return
 
+    turn_started_at = room['turn_started_at']
+    if data.get('turn_started_at', turn_started_at) != turn_started_at:
+        emit('error', {'error': 'this turn has ended'})
+        return
+    if not isinstance(word, str):
+        emit('error', {'error': 'word must be text'})
+        return
     result = check_word(word, room['prompt'])
+    # Dictionary lookups can yield to a timeout; never apply an old turn's result.
+    if (get_room(game_id) is not room or room['status'] != 'in_progress'
+            or room['turn_started_at'] != turn_started_at
+            or current_player(game_id) != player_name):
+        emit('error', {'error': 'this turn has ended'})
+        return
     if result['valid'] and is_word_used(game_id, result['word']):
         result['valid'] = False
         result['already_used'] = True
     if not result['valid']:
-        emit('invalid_word', result)
+        rejected_word = result.get('word', word.lower().strip())
+        emit('invalid_word', {
+            **result, 'player': player_name, 'word': rejected_word,
+            'turn_started_at': turn_started_at,
+        })
+        emit('word_rejected', {
+            'player': player_name, 'word': rejected_word,
+            'turn_started_at': turn_started_at,
+        }, room=str(game_id))
         return
 
     mark_word_used(game_id, result['word'])
     cancel_timer(game_id)
     emit(
         'word_submitted',
-        {'player': player_name, 'word': result['word'], 'prompt': room['prompt']},
+        {'player': player_name, 'word': result['word'], 'prompt': room['prompt'],
+         'turn_started_at': turn_started_at},
         room=str(game_id),
     )
     advance_turn(game_id)

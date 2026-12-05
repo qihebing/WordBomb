@@ -6,6 +6,13 @@ let boomUntil = 0;
 let boomPlayer = null;
 let lastRoomState = null;
 let joining = false;
+let pendingSubmission = null;
+let typingTimer = null;
+let localFeedbackTimer = null;
+let currentTyping = null;
+const playerFeedback = new Map();
+const playerRows = new Map();
+const rowFeedbackTimers = new Map();
 
 const el = (id) => document.getElementById(id);
 
@@ -21,7 +28,84 @@ function isMyTurn(state) {
   return state.status === 'in_progress' && state.current_player === playerName;
 }
 
+function lightShake(element) {
+  element.animate([
+    {transform: 'translateX(0)'}, {transform: 'translateX(-2px)'},
+    {transform: 'translateX(2px)'}, {transform: 'translateX(-1px)'},
+    {transform: 'translateX(0)'},
+  ], {duration: 220, easing: 'ease-out'});
+}
+
+function clearLocalFeedback() {
+  clearTimeout(localFeedbackTimer);
+  localFeedbackTimer = null;
+  el('word-input').classList.remove('rejected');
+  el('word-input').removeAttribute('aria-invalid');
+  el('prompt-card').classList.remove('accepted');
+  el('prompt-feedback').hidden = true;
+}
+
+function resetWordFeedback() {
+  clearTimeout(typingTimer);
+  typingTimer = null;
+  clearLocalFeedback();
+  for (const timer of rowFeedbackTimers.values()) clearTimeout(timer);
+  rowFeedbackTimers.clear();
+  playerFeedback.clear();
+  playerRows.clear();
+  currentTyping = null;
+  pendingSubmission = null;
+}
+
+function isCurrentTurnEvent(data) {
+  return lastRoomState?.status === 'in_progress'
+    && data.player === lastRoomState.current_player
+    && data.turn_started_at === lastRoomState.turn_started_at;
+}
+
+function updatePlayerWord(name) {
+  const row = playerRows.get(name);
+  if (!row) return;
+  const feedback = playerFeedback.get(name);
+  const recent = feedback && Date.now() < feedback.until;
+  row.element.classList.toggle('accepted', Boolean(recent && feedback.kind === 'accepted'));
+  row.element.classList.toggle('rejected', Boolean(recent && feedback.kind === 'rejected'));
+  if (feedback) {
+    row.word.textContent = feedback.word;
+    row.result.textContent = feedback.kind === 'accepted' ? '✓ Accepted' : 'Not accepted';
+    row.result.dataset.result = feedback.kind;
+  } else {
+    const typing = currentTyping?.player === name;
+    row.word.textContent = typing ? currentTyping.word : '';
+    row.result.textContent = typing ? (currentTyping.word ? 'Typing' : 'Waiting for word') : '';
+    row.result.dataset.result = '';
+  }
+}
+
+function showPlayerFeedback(data, kind) {
+  const feedback = {kind, word: data.word, until: Date.now() + 1200};
+  playerFeedback.set(data.player, feedback);
+  clearTimeout(rowFeedbackTimers.get(data.player));
+  updatePlayerWord(data.player);
+  if (kind === 'rejected' && playerRows.has(data.player)) lightShake(playerRows.get(data.player).element);
+  rowFeedbackTimers.set(data.player, setTimeout(() => {
+    if (playerFeedback.get(data.player) === feedback) updatePlayerWord(data.player);
+    rowFeedbackTimers.delete(data.player);
+  }, 1200));
+}
+
+function sendTyping() {
+  clearTimeout(typingTimer);
+  typingTimer = null;
+  if (!socket || !lastRoomState || !isMyTurn(lastRoomState)) return;
+  socket.emit('word_typing', {
+    game_id: gameId, word: el('word-input').value.slice(0, 64),
+    turn_started_at: lastRoomState.turn_started_at,
+  });
+}
+
 function renderPlayers(state) {
+  playerRows.clear();
   el('players').replaceChildren();
   el('player-count').textContent = state.players.length;
   for (const name of state.players) {
@@ -51,24 +135,49 @@ function renderPlayers(state) {
     } else if (eliminated) {
       detail.textContent = 'Eliminated';
     } else {
-      const lives = state.lives[name];
+      const lives = state.lives[name] ?? 0;
       const hearts = document.createElement('span');
       hearts.className = 'player-lives';
       hearts.setAttribute('aria-label', `${lives} ${lives === 1 ? 'life' : 'lives'} remaining`);
       hearts.textContent = '♥'.repeat(lives) + '♡'.repeat(3 - lives);
       detail.appendChild(hearts);
-      if (playing) detail.appendChild(document.createTextNode(' · Playing'));
+      if (playing) detail.appendChild(document.createTextNode(` · Letters: ${state.prompt.toUpperCase()}`));
     }
-    info.append(label, detail);
+    const word = document.createElement('span');
+    word.className = 'player-word';
+    const result = document.createElement('span');
+    result.className = 'player-result';
+    result.setAttribute('role', 'status');
+    info.append(label, detail, word, result);
     li.append(avatar, info);
     el('players').appendChild(li);
+    playerRows.set(name, {element: li, word, result});
+    updatePlayerWord(name);
   }
 }
 
 function renderRoomState(state) {
   const inProgress = state.status === 'in_progress';
   const waiting = state.status === 'waiting';
-  const newTurn = state.deadline !== lastRoomState?.deadline;
+  const newTurn = state.turn_started_at !== lastRoomState?.turn_started_at;
+  const myTurn = isMyTurn(state);
+  const wasMyTurn = lastRoomState && isMyTurn(lastRoomState);
+  if (newTurn) {
+    clearTimeout(typingTimer);
+    typingTimer = null;
+    pendingSubmission = null;
+    clearTimeout(rowFeedbackTimers.get(state.current_player));
+    rowFeedbackTimers.delete(state.current_player);
+    playerFeedback.delete(state.current_player);
+    if (myTurn || wasMyTurn) {
+      el('word-error').textContent = '';
+      el('word-input').value = '';
+      el('word-input').classList.remove('rejected');
+      el('word-input').removeAttribute('aria-invalid');
+    }
+    if (myTurn) clearLocalFeedback();
+  }
+  currentTyping = inProgress ? {player: state.current_player, word: state.current_word || ''} : null;
   lastRoomState = state;
   el('status').textContent = {waiting: 'In the lobby', in_progress: 'In play', finished: 'Finished'}[state.status] || state.status;
   el('status').dataset.status = state.status;
@@ -81,19 +190,17 @@ function renderRoomState(state) {
     : `${state.players.length} players joined. You can start the game.`;
   el('turn-info').hidden = !inProgress;
   if (inProgress) {
-    el('prompt').textContent = state.prompt;
-    fuseTurn = {player: state.current_player, startedAt: state.turn_started_at};
-    if (newTurn) {
-      el('word-error').textContent = '';
-      el('word-input').value = '';
+    if (myTurn) {
+      el('prompt').textContent = state.prompt;
+      el('prompt-help').textContent = 'Include these letters anywhere in your word.';
     }
+    fuseTurn = {player: state.current_player, startedAt: state.turn_started_at};
   } else {
     fuseTurn = null;
   }
   renderFuse();
-  const myTurn = isMyTurn(state);
   el('word-input').disabled = !myTurn;
-  el('word-form').querySelector('button').disabled = !myTurn;
+  el('word-form').querySelector('button').disabled = !myTurn || pendingSubmission !== null;
   el('turn-cue').textContent = myTurn ? 'Your turn' : 'Waiting for your turn';
   el('turn-cue').classList.toggle('your-turn', myTurn);
   el('word-input').placeholder = myTurn ? 'Enter a word' : 'Wait for your turn';
@@ -170,7 +277,10 @@ async function joinGame() {
     updateJoinButton();
   }
 
+  resetWordFeedback();
   playerName = name;
+  el('prompt').textContent = '—';
+  el('prompt-help').textContent = 'Your prompt appears on your turn.';
   el('game-id-display').textContent = gameId;
   el('lobby').hidden = true;
   el('game').hidden = false;
@@ -185,6 +295,7 @@ async function joinGame() {
     boomUntil = 0;
     boomPlayer = null;
     lastRoomState = null;
+    resetWordFeedback();
     renderFuse();
     el('game').hidden = true;
     el('lobby').hidden = false;
@@ -201,16 +312,45 @@ async function joinGame() {
   socket.on('room_update', renderRoomState);
   socket.on('game_started', renderRoomState);
   socket.on('turn_update', renderRoomState);
+  socket.on('player_typing', (data) => {
+    if (!isCurrentTurnEvent(data)) return;
+    currentTyping = {player: data.player, word: data.word};
+    if (playerFeedback.get(data.player)?.kind === 'rejected') playerFeedback.delete(data.player);
+    updatePlayerWord(data.player);
+  });
+  socket.on('word_rejected', (data) => {
+    if (isCurrentTurnEvent(data)) showPlayerFeedback(data, 'rejected');
+  });
   socket.on('word_submitted', (data) => {
+    if (!isCurrentTurnEvent(data)) return;
+    showPlayerFeedback(data, 'accepted');
+    if (data.player === playerName) {
+      pendingSubmission = null;
+      clearLocalFeedback();
+      el('word-error').textContent = '';
+      el('word-input').value = '';
+      el('prompt-card').classList.add('accepted');
+      el('prompt-feedback').hidden = false;
+      localFeedbackTimer = setTimeout(clearLocalFeedback, 450);
+    }
     logLine(`${data.player} played “${data.word}” (letters: ${data.prompt}).`);
   });
   socket.on('invalid_word', (data) => {
+    if (data.player !== playerName || !isCurrentTurnEvent(data)) return;
+    const submitted = pendingSubmission;
+    pendingSubmission = null;
+    clearLocalFeedback();
+    el('word-input').classList.add('rejected');
+    el('word-input').setAttribute('aria-invalid', 'true');
+    lightShake(el('word-input'));
+    el('word-form').querySelector('button').disabled = false;
     el('word-error').textContent = data.already_used
       ? `“${data.word}” has already been played. Try another word.`
       : !data.contains_prompt
         ? `Include “${data.prompt}” somewhere in your word.`
         : `“${data.word}” isn't in our dictionary. Try another word.`;
     el('word-input').focus();
+    if (submitted && el('word-input').value === submitted.word) el('word-input').select();
   });
   socket.on('turn_timeout', (data) => {
     boomPlayer = data.player;
@@ -226,7 +366,11 @@ async function joinGame() {
     el('winner-text').textContent = data.winner ? `${data.winner} wins.` : 'Game over';
     logLine(data.winner ? `${data.winner} wins.` : 'The round is over.', 'win');
   });
-  socket.on('error', (data) => { logLine(data.error, 'timeout'); });
+  socket.on('error', (data) => {
+    pendingSubmission = null;
+    el('word-form').querySelector('button').disabled = !lastRoomState || !isMyTurn(lastRoomState);
+    logLine(data.error, 'timeout');
+  });
   socket.emit('join', {game_id: gameId, player_name: playerName});
 }
 
@@ -234,11 +378,27 @@ el('join-form').addEventListener('submit', (event) => { event.preventDefault(); 
 el('game-id-input').addEventListener('input', updateJoinButton);
 el('leave-btn').addEventListener('click', () => socket?.disconnect());
 el('start-btn').addEventListener('click', () => { socket.emit('start_game', {game_id: gameId}); });
+el('word-input').addEventListener('input', () => {
+  if (!lastRoomState || !isMyTurn(lastRoomState)) return;
+  el('word-input').classList.remove('rejected');
+  el('word-input').removeAttribute('aria-invalid');
+  el('word-error').textContent = '';
+  clearTimeout(typingTimer);
+  const turn = lastRoomState.turn_started_at;
+  typingTimer = setTimeout(() => {
+    if (lastRoomState?.turn_started_at === turn) sendTyping();
+  }, 60);
+});
 el('word-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const word = el('word-input').value.trim();
-  if (!word || !lastRoomState || !isMyTurn(lastRoomState)) return;
+  if (!word || !lastRoomState || !isMyTurn(lastRoomState) || pendingSubmission) return;
   el('word-error').textContent = '';
-  socket.emit('submit_word', {game_id: gameId, player_name: playerName, word});
-  el('word-input').value = '';
+  sendTyping();
+  pendingSubmission = {word: el('word-input').value, turn: lastRoomState.turn_started_at};
+  el('word-form').querySelector('button').disabled = true;
+  socket.emit('submit_word', {
+    game_id: gameId, player_name: playerName, word,
+    turn_started_at: lastRoomState.turn_started_at,
+  });
 });

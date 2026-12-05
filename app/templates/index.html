@@ -34,7 +34,7 @@
         <h2 id="rules-title">How to play</h2>
         <ol class="steps">
           <li><div><h3>Join a room</h3><p>Create a room or enter a room ID. At least two players are needed to start.</p></div></li>
-          <li><div><h3>Submit a word</h3><p>Enter an English word containing the given letters. Words cannot be reused.</p><span class="word-example">TH <span aria-hidden="true">→</span> <mark>th</mark>under</span></div></li>
+          <li><div><h3>Submit a word</h3><p>Enter an English word containing the given letters. Words cannot be reused. Your typing is visible to everyone in the room.</p><span class="word-example">TH <span aria-hidden="true">→</span> <mark>th</mark>under</span></div></li>
           <li><div><h3>Lives</h3><p>Start with three lives. A timeout costs one life. You can still submit while the fuse is paused. The last remaining player wins.</p></div></li>
           <li><div><h3>Difficulty</h3><p>Difficulty increases after each remaining player submits three valid words without anyone losing a life.</p></div></li>
         </ol>
@@ -59,7 +59,13 @@
             <div id="fuse-line" aria-hidden="true"></div>
           </div>
           <div id="turn-info" hidden>
-            <div class="prompt-card"><p class="eyebrow">Your letters</p><strong id="prompt"></strong><p class="muted">Include these letters anywhere in your word.</p></div>
+            <div id="prompt-card" class="prompt-card">
+              <p class="eyebrow">Your letters</p><strong id="prompt">—</strong>
+              <p id="prompt-help" class="muted">Your prompt appears on your turn.</p>
+              <div id="prompt-feedback" class="prompt-feedback" role="status" hidden>
+                <span class="accept-check" aria-hidden="true">✓</span><span>Accepted</span>
+              </div>
+            </div>
             <p id="turn-cue" class="turn-cue" role="status"></p>
             <form id="word-form">
               <label class="sr-only" for="word-input">Your word</label>

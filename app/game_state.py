@@ -24,6 +24,7 @@ def _new_room():
         'deadline': None,    # unix timestamp the current turn expires at
         'timer': None,       # eventlet GreenThread for the pending timeout
         'prompt': None,      # letter combo the current word must contain
+        'current_word': '',  # live input for the active turn
         'prompt_tiers': (),  # immutable dictionary-derived pools, shared across rooms
         'difficulty': 0,
         'answers_since_loss': {},

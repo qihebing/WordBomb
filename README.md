@@ -60,9 +60,17 @@ No database schema changes or separate prompt-generation step are needed.
 |---|---|
 | `join` | `room_update`, `error` |
 | `start_game` | `game_started` |
-| `submit_word` | `word_submitted`, `invalid_word`, `turn_update`, `turn_timeout`, `game_over` |
+| `word_typing` | `player_typing` |
+| `submit_word` | `word_submitted`, `invalid_word`, `word_rejected`, `turn_update`, `turn_timeout`, `game_over` |
 
 A player joins a game via the REST API first (so the roster is durable), then connects a socket and emits `join` to attach to that game's live room. From there, all turn state — whose turn it is, the current prompt, the countdown deadline, remaining lives — is server-authoritative and pushed to every client in the room.
+
+Typing from the active player is shared only with that room. Typing and result
+messages carry the turn start timestamp so clients can ignore old-turn feedback.
+All players see accepted/rejected words on the submitting player's row. Detailed
+validation errors and prompt-panel feedback belong only to the submitting player;
+other players keep their own last prompt until their next turn. Accepted words
+remain in the player list until that player's next turn.
 
 ## Running it locally
 
